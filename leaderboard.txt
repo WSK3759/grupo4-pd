@@ -1,0 +1,5 @@
+Enri;900
+enri;700
+Enrique;600
+w;600
+f;500
