@@ -1,7 +1,10 @@
-
 module Tipos
     ( Vector2D
     , BoundingBox
+    , Accion(..)
+    , anchoBaldosa
+    , altoBaldosa
+    , yBaseNivel
     , sumaVectores
     , escalarVector
     , Celda(..)
@@ -21,6 +24,23 @@ type Vector2D = (Double, Double)
 
 -- Representa una caja delimitadora.
 type BoundingBox = (Double, Double, Double, Double)
+
+data Accion = Caminar
+            | SaltarSubiendo
+            | SaltarCayendo
+            | Agachar
+            | Parado
+            deriving (Eq, Ord, Show)
+
+-- Dimensiones de cada baldosa del mapa.
+anchoBaldosa :: Double
+anchoBaldosa = 140
+
+altoBaldosa :: Double
+altoBaldosa = 40
+
+yBaseNivel :: Double
+yBaseNivel = -225
 
 -- Suma dos vectores.
 sumaVectores :: Vector2D -> Vector2D -> Vector2D
@@ -93,3 +113,4 @@ todasLasPosiciones [] = []
 todasLasPosiciones grid =
     (,) <$> [0 .. length grid - 1]
         <*> [0 .. length (head grid) - 1]
+

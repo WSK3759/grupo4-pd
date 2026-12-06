@@ -9,15 +9,17 @@ module Nivel
     , tamCelda
     , posicionCelda
     , gridAPlataformas
-    , metasDesdeGrid
-    , enemigosDesdeGrid
     ) where
 
 import Tipos
 import Objeto
+import Matriz
 import Test.QuickCheck
 import Data.List (stripPrefix)
 import Text.Read (readMaybe)
+import qualified Data.Map as M
+import Data.List (isPrefixOf)
+import Data.Array (assocs)
 
 distancia :: Vector2D -> Vector2D -> Double
 distancia v1 v2 = sqrt((fst v1 - fst v2)^2 + (snd v1 - snd v2)^2)
@@ -449,17 +451,22 @@ buscarClave clave (x:xs) =
 
 --Subtarea 5
 data ErrorNivel
-  = FormatoInvalido String
-  | NivelSinMeta
-  | NivelConVariasMetas Int
-  deriving (Eq, Show)
+    = FormatoInvalido String
+    | NivelSinMeta
+    | NivelConVariasMetas Int
+    | ErrorFichero String
+    | EnemigoDesconocido String
+    deriving (Eq, Show)
 
 data NivelData = NivelData
-  { nombreNivel :: String
-  , fondos      :: [Int]
-  , gridNivel   :: Grid
-  } deriving (Eq, Show)
-
+    { nombreNivel  :: String
+    , fondos       :: [Int]
+    , metaOffset   :: Vector2D
+    , tiposEnemigo :: [String]
+    , enemigosData :: M.Map String DatosEnemigo
+    , matrizNivel  :: Matriz
+    } deriving (Eq, Show)
+{-
 --Función parsearFichero, recibe las líneas de un fichero y las lee si están completas o devuelve error
 parsearFichero :: [String] -> Either ErrorNivel NivelData
 parsearFichero lineas = do
@@ -495,6 +502,7 @@ validarNivel nivel
     | otherwise       = Right nivel
     where
         numeroMetas = length (filter (== META) (concat (gridNivel nivel)))
+-}
 
 --Función parsearNivelCompleto, que se compone de las dos anteriores
 parsearNivelCompleto :: [String] -> Either ErrorNivel NivelData
@@ -516,7 +524,7 @@ posicionCelda :: Int -> Int -> Int -> Vector2D
 posicionCelda total i j =
     (fromIntegral j * tamCelda,
      fromIntegral (total - 1 - i) * tamCelda)
-
+{-
 --Recorre las filas y columnas y crea una plataforma cuando encuentra Solido
 gridAPlataformas :: Grid -> [Plataforma]
 gridAPlataformas grid =
@@ -525,26 +533,13 @@ gridAPlataformas grid =
     , (j, Solido) <- zip [0..] fila
     , let (x, y) = posicionCelda (length grid) i j
     ]
-
+-}
 --Como la anterior función pero crea una meta cuando encuentra META
 metasDesdeGrid :: Grid -> [Meta]
 metasDesdeGrid grid =
     [ Meta (posicionCelda (length grid) i j)
     | (i, fila) <- zip [0..] grid
     , (j, META) <- zip [0..] fila
-    ]
-
---Busca a los enemigos, los identifica y los centra en su celda 
-enemigosDesdeGrid :: Grid -> [Enemigo]
-enemigosDesdeGrid grid =
-    [ Enemigo ident
-        (x + tamCelda / 2, y + tamCelda / 2)
-        (-40, 0)
-        (tamCelda, tamCelda)
-        Patrulla
-    | (i, fila) <- zip [0..] grid
-    , (j, InicioEnemigo ident) <- zip [0..] fila
-    , let (x, y) = posicionCelda (length grid) i j
     ]
 
 --6B
@@ -554,3 +549,125 @@ enemigosDesdeGrid grid =
 --6C
 --import qualified Graphics.Gloss.Interface.Pure.Game as G
 
+--TAREA 4
+data DatosEnemigo = DatosEnemigo
+    { idDatos      :: String
+    , tipoSprite   :: String
+    , periodoDatos :: Int
+    , mortal       :: Bool
+    , tamEnemigo   :: Vector2D
+    , offsetCaja   :: BoundingBox
+    , patronDatos  :: [Vector2D]
+    } deriving (Eq, Show)
+
+
+parsearEnemigo :: String -> Maybe DatosEnemigo
+parsearEnemigo texto =
+    case words texto of
+        (ident:sprite:periodo:mortalTexto:resto) -> do
+            p <- readMaybe periodo
+            m <- readMaybe mortalTexto
+
+            let textoRestante = unwords resto
+                (tam, resto1) = break (== ')') (drop 1 textoRestante)
+                (offset, resto2) = break (== ')') (drop 1 (drop 2 resto1))
+
+            t <- readMaybe ("(" ++ tam ++ ")")
+            o <- readMaybe ("(" ++ offset ++ ")")
+            patron <- readMaybe (trim (drop 1 resto2))
+
+            return (DatosEnemigo ident sprite p m t o patron)
+
+        _ -> Nothing
+
+parsearFichero :: [String] -> Either ErrorNivel NivelData
+parsearFichero lineas = do
+    let (cabecera, resto) = break (== "---") lineas
+        mapa = filter (not . null . trim) (drop 1 resto)
+    if null resto then Left (FormatoInvalido "Falta ---") else Right ()
+    if null mapa then Left (FormatoInvalido "No hay mapa") else Right ()
+    nombre <- buscar "NOMBRE: " cabecera
+    fondosTexto <- buscar "FONDOS: " cabecera
+    offsetTexto <- buscar "META OFFSET: " cabecera
+    tiposTexto <- buscar "TIPOS DE ENEMIGO: " cabecera
+    fondosLista <- leer (map readMaybe (splitOn ',' fondosTexto))
+    offset <- maybe (Left (FormatoInvalido "META OFFSET no valido"))
+                    Right (readMaybe ("(" ++ offsetTexto ++ ")"))
+
+    let lineasEnemigos = filter ("ENEMIGO " `isPrefixOf`) cabecera
+    enemigos <- foldl insertar (Right M.empty) lineasEnemigos
+    let matriz = gridAMatriz (map (map parsearCelda) mapa)
+    return (NivelData nombre fondosLista offset
+            (splitOn ',' tiposTexto) enemigos matriz)
+
+  where
+    buscar clave xs = maybe (Left (FormatoInvalido ("Falta " ++ clave))) Right
+              (buscarClave clave xs)
+    leer valores = maybe (Left (FormatoInvalido "FONDOS no validos")) Right
+              (sequence valores)
+
+    insertar resultado linea = do
+        mapa <- resultado
+        let (clave, texto) = break (== ':') linea 
+            ident = drop 8 clave
+        enemigo <- maybe (Left (FormatoInvalido (clave ++ " mal formado"))) Right (parsearEnemigo (drop 1 texto))
+        return (M.insert ident enemigo mapa)
+
+validarNivel :: NivelData -> Either ErrorNivel NivelData
+validarNivel nivel
+    | null metas = Left NivelSinMeta
+    | length metas > 1 = Left (NivelConVariasMetas (length metas))
+    | not (null desconocidos) = Left (EnemigoDesconocido (head desconocidos))
+    | otherwise = Right nivel
+  where
+    m = matrizNivel nivel
+    metas = posicionesDe (== META) m
+
+    desconocidos =
+        [ident | pos <- posicionesDe esEnemigo m, Just (InicioEnemigo ident) <- [celdaEn m pos],
+                 M.notMember ident (enemigosData nivel)]
+
+    esEnemigo (InicioEnemigo _) = True
+    esEnemigo _ = False
+
+
+gridAPlataformas :: Matriz -> [Plataforma]
+gridAPlataformas m =
+    [Plataforma (x, y, anchoBaldosa, altoBaldosa)
+    | pos <- posicionesDe esSolido m
+    , let (x, y) = posicionMundo m pos]
+
+metasDesdeMatriz :: Vector2D -> Matriz -> [Meta]
+metasDesdeMatriz (xo, yo) m =
+    [ Meta (x + anchoBaldosa / 2 + xo, y + yo)
+    | p <- posicionesDe esMeta m
+    , let (x, y) = posicionMundo m p]
+
+enemigosDesdeMatriz :: M.Map String DatosEnemigo -> Matriz -> M.Map Int Enemigo
+enemigosDesdeMatriz datos m =
+    M.fromList
+        [ (n, crearEnemigo id pos d)
+        | (n, (id, pos)) <- zip [0..] enemigos
+        , Just d <- [M.lookup id datos]
+        ]
+    where
+        enemigos =
+            [ (id, posicionMundo m p)
+            | (p, InicioEnemigo id) <- assocs m
+            ]
+
+        crearEnemigo id (x,y) d =
+            Enemigo
+                id
+                (x + anchoBaldosa / 2, y + snd (tamEnemigo d) / 2)
+                (case patronDatos d of
+                    []    -> (0,0)
+                    (v:_) -> v)
+                (tamEnemigo d)
+                (offsetCaja d)
+                (patronDatos d)
+                (periodoDatos d)
+                0
+                0
+                Nothing
+                (mortal d)
